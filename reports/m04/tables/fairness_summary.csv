@@ -1,0 +1,7 @@
+data,attribute,min DIR,max DIR,TPR gap,TPR gap 95% CI,FPR gap,FPR gap 95% CI,equalized odds gap
+test,province,0.143063,1.23647,0.785714,0.25 to 1.00,0.488465,0.44 to 0.57,0.785714
+test,city size,1.54449,1.57837,0.0833333,0.04 to 0.43,0.203796,0.16 to 0.26,0.203796
+test,deprivation,1.79925,2.19945,0.475,0.24 to 0.80,0.335987,0.28 to 0.39,0.475
+pooled cv,province,0.663898,1.65975,0.6,0.29 to 1.00,0.342593,0.24 to 0.45,0.6
+pooled cv,city size,1.32956,1.7098,0.0888889,0.03 to 0.33,0.217273,0.16 to 0.27,0.217273
+pooled cv,deprivation,1.23495,1.69125,0.499267,0.32 to 0.70,0.199248,0.15 to 0.25,0.499267
