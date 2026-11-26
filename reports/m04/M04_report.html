@@ -1,0 +1,919 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Milestone 04 Report</title><style>
+@page { size: A4; margin: 15mm 16mm 15mm 16mm; }
+body { font-family: 'Cambria', 'Georgia', serif; font-size: 9.6pt; line-height: 1.27; color: #111; background: #fff; }
+h1 { font-size: 15pt; margin: 0 0 4px 0; line-height: 1.2; }
+h2 { font-size: 12pt; margin: 12px 0 4px 0; border-bottom: 1px solid #999; padding-bottom: 2px; break-after: avoid; }
+p { margin: 3px 0 6px 0; text-align: justify; }
+.meta { font-size: 9.6pt; color: #333; margin-bottom: 7px; }
+.abstract { border: 1px solid #bbb; padding: 5px 9px; background: #f7f7f7; font-size: 9.4pt; }
+figure { margin: 6px 0 8px 0; text-align: center; break-inside: avoid; }
+figcaption { font-size: 9pt; color: #222; text-align: left; margin-top: 2px; }
+.tbl { margin: 5px 0 8px 0; break-inside: avoid; }
+.cap { font-size: 9pt; font-weight: bold; margin: 0 0 2px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 7.9pt; }
+th { border-bottom: 1.2px solid #333; border-top: 1.2px solid #333; text-align: left; padding: 2px 4px; background: #f2f2f2; }
+td { border-bottom: 0.5px solid #ddd; padding: 1.5px 4px; vertical-align: top; }
+ol, ul { margin: 3px 0 6px 18px; padding: 0; } li { margin-bottom: 3px; }
+.refs { font-size: 9pt; }
+.two { display: flex; gap: 12px; align-items: flex-start; } .two > * { flex: 1; }
+</style></head><body>
+<h1>Who Pays More, and Who Can Least Afford It? Food Price Premiums, Deprivation and Abnormal Price Movements Across Selected Pakistani Urban Markets</h1>
+<div class="meta"><b>Milestone 04: Advanced models, fairness audit and mitigation</b><br/>
+<b>Group 30</b> · Yousuf Uyghur (mu07486), Computer Science · Sameer Hassan (sh09036), Computer Science<br/>
+CS/SDP 312/314 L1 Data Science for Social Good, Habib University, Fall 2026 · Dr. Muhammad Usman Arif<br/>
+Code, data and the executed notebook: github.com/Samzzh0803/Pakistan-Food-Price-Premiums-and-Deprivation (branch milestone-04)</div>
+
+<div class="abstract"><b>Abstract.</b> We ask whether Pakistan's weekly city-level food price data can warn of abnormal price moves a week
+ahead. Using 27 weekly PBS releases for 17 cities, we label a city-item-week as abnormal when next week's price change exceeds
+the item's usual range (2.9% of 7,095 rows). We compare two simple benchmarks with logistic regression, a
+decision tree and k-nearest neighbours, using a time-ordered split and forward-chaining cross-validation. On four held-out weeks,
+logistic regression reaches a ROC-AUC of 0.69, better than chance in every week. A one-line rule that ranks items
+by their category's past rate of abnormal moves does as well (0.71) and is the cheapest alerting policy once a
+missed shock is valued highly. Weekly prices carry a modest early-warning signal, and most of it is the type of food. <b>Milestone 04.</b> A random forest, gradient boosting and a regularised neural network, tuned on the same forward-chaining folds, beat the baselines in cross-validation (mean AUC 0.69 against 0.64) but not on the four test weeks (0.67 against 0.69). A fairness audit finds that the least deprived cities are under-alerted (38% of abnormal moves caught against 85% in the most deprived), and per-group cutoffs shrink that gap from 0.475 to 0.104 for about 3% more cost.</div>
+
+<h2>1. Introduction and data</h2>
+<p>Pakistan's Sensitive Price Indicator is reported each week as one national figure, but the Pakistan Bureau of Statistics (PBS)
+also publishes the prices behind it for 51 items in 17 cities. That city detail could show whether some
+places pay persistently more for food, whether those places are the ones least able to absorb it, and whether sudden local price
+moves can be seen coming. The first two questions concern access to food (SDG 2.1) and inequality (SDG 10); the third concerns
+functioning food markets and timely market information (SDG 2.c). Milestone 02 explored all three. This milestone builds and
+evaluates the first classifiers for the third.</p>
+
+<div class="tbl "><p class="cap">Table 1. Data sources merged into the master dataset.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Source (all PBS)</th>
+      <th>What it provides</th>
+      <th>Coverage</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>PBS weekly SPI annexure</td>
+      <td>City-item prices (minimum, average, maximum)</td>
+      <td>27 weeks, 2025-05-15 to 2026-09-24</td>
+    </tr>
+    <tr>
+      <td>PSLM district survey</td>
+      <td>Deprivation: food insecurity, illiteracy, schooling, water</td>
+      <td>2019-20</td>
+    </tr>
+    <tr>
+      <td>Census, Table 1</td>
+      <td>Total and urban population by district</td>
+      <td>2023</td>
+    </tr>
+    <tr>
+      <td>CPI (urban food)</td>
+      <td>Deflator only</td>
+      <td>Monthly</td>
+    </tr>
+  </tbody>
+</table></div>
+
+<p>Each weekly annexure is an Excel sheet with three city tables stacked on top of each other. Our Milestone 01 parser read only the
+first table and so reported seven cities; the corrected parser reads all three, giving 23,409 rows (17 cities, 51 items,
+27 weeks, of which 32 items are food). We validated every week against PBS's own national columns.
+The cross-city minimum and maximum match PBS's national figures in all 1,377 item-weeks, and the geometric
+mean of city prices reproduces PBS's national average in all of them, so we use the geometric mean as the national reference price.</p>
+<p>Item categories, census population, district deprivation and the urban food price index were joined on item, city and month,
+each by a many-to-one join whose row count we checked. Missing values were flagged rather than imputed. 83 rows
+where a city never quotes an item are kept as missing. Weekly changes exist only between releases a week apart, and gaps in the
+published archive leave 44% of rows without a previous week. Releases after 24 September 2026 were
+downloaded but not opened; they are reserved for the new-data milestone.</p>
+
+<h2>2. What the exploratory analysis showed</h2>
+
+
+
+<p>For each city we averaged its log price relative to the national reference over the 32 food items. Islamabad pays
+14% above the reference and Rawalpindi 10%, while Sukkur and
+Bannu pay about 7% less. Four cities remain significant after a
+Bonferroni correction for 17 tests. The pattern persists. In 93% of 3,269 cases where a city
+was above the cross-city median for an item, it was still above it the following week.</p>
+<p>Perishables vary more across cities than storable staples (mean coefficient of variation 0.16 against
+0.11; one-tailed Welch p = 0.037). A rank-based test gives p = 0.057,
+and each group has only about ten items, so we treat this as suggestive.</p>
+<p>The cities paying the highest premiums are mostly the least deprived (Spearman ρ = -0.56,
+p = 0.02, n = 17). Khuzdar and Quetta are the exception, combining above-reference prices with the
+highest food insecurity in the panel. Data quality also varies by place. The share of records in which every quote PBS collected was
+identical ranges from 20% in Karachi to 91% in
+Sukkur.</p>
+
+<h2>3. Hypotheses</h2>
+<ul>
+<li>H1, persistent premiums (SDG 2.1): some cities pay more than the national reference for the same items, and stay above the median week to week.</li>
+<li>H2, perishability and dispersion (SDG 2.c): perishables vary more across cities than storable staples.</li>
+<li>H3, abnormal next-week movement (SDG 2.c): a classifier using only information available in week <i>t</i> ranks next week's abnormal
+moves better than chance (H0: ROC-AUC = 0.5 on a time-ordered test set).</li>
+<li>H4, representation and fairness (SDG 10): model errors and data quality differ across provinces, city sizes and deprivation levels.</li>
+<li>H5, burden (SDG 2.1, SDG 10): city premiums are correlated with deprivation.</li>
+</ul>
+<p>This report tests H3. H1, H2 and H5 were examined in Milestone 02, and the formal H4 audit is planned for Milestone 04.</p>
+
+<h2>4. Prediction task, features and models</h2>
+<p>Each row is one city, one food item and one week <i>t</i>. The target is 1 when the item's price in that city changes between week
+<i>t</i> and the following week by more than the 90th percentile of that item's non-zero weekly changes. We use non-zero changes because
+75% of weekly food price changes are exactly zero; for 13 of the 32 food items an
+ordinary 90th percentile would be zero and every change would count as abnormal. The percentiles are fitted on the training weeks of
+each split and fold, so the evaluation weeks never help define their own labels. Items with fewer than five non-zero changes in
+training get no label. Because a label needs a release exactly one week later, only 15 of the
+27 weeks can be labelled.</p>
+<p>All features are known in week <i>t</i>. Recent movement is described by whether the price changed this week and by the size of this
+week's and last week's changes. When the previous week was not published, the change is set to zero and a separate indicator records
+that it was unobserved. Position relative to other cities is the log price against the national reference. Data quality enters
+through the price spread across a city's outlets and whether only one effective quote was recorded. Item type is a set of category
+indicators (perishable, branded or packaged, prepared food; storable staples are the reference), and place is described by province
+indicators, log urban population and the district deprivation composite. We left out one indicator per item because, with about
+200 positive rows, it would overfit and dominate the distances used by k-nearest neighbours.</p>
+
+<div class="tbl "><p class="cap">Table 2. Benchmarks and models, why each suits the problem, and the settings searched and chosen in cross-validation.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Model</th>
+      <th>Why it suits this problem</th>
+      <th>Grid searched</th>
+      <th>Chosen in CV</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Majority class</td>
+      <td>Shows how misleading accuracy is when events are rare</td>
+      <td>–</td>
+      <td>–</td>
+    </tr>
+    <tr>
+      <td>Category base-rate rule</td>
+      <td>Encodes the view that perishables move more; a model must beat it to be worth using</td>
+      <td>–</td>
+      <td>–</td>
+    </tr>
+    <tr>
+      <td>Logistic regression</td>
+      <td>Gives probabilities for cost-based thresholds and odds ratios an analyst can read; stable with few positives</td>
+      <td>C ∈ {0.01, 0.1, 1, 10}</td>
+      <td>C = 0.01</td>
+    </tr>
+    <tr>
+      <td>Decision tree</td>
+      <td>Produces if-then rules a price committee can apply without software, and captures interactions</td>
+      <td>Gini or entropy; depth 2-6; minimum leaf 10, 30 or 60</td>
+      <td>Gini, depth 2, leaf ≥ 60</td>
+    </tr>
+    <tr>
+      <td>K-nearest neighbours</td>
+      <td>Tests a different idea: similar city-item situations behave alike</td>
+      <td>K from 5 to 201; uniform or distance weights; Euclidean or Manhattan; all or continuous features</td>
+      <td>K = 201, distance-weighted, Manhattan, all features</td>
+    </tr>
+  </tbody>
+</table></div>
+
+<p>Logistic regression and the tree use balanced class weights, so that the rare abnormal rows carry as much total weight as the
+normal ones. Logistic regression inputs are standardised and k-nearest-neighbour inputs are scaled to 0-1; both scalers are fitted on
+the training rows of each fold. All models were fitted with scikit-learn (Pedregosa et al., 2011).</p>
+
+<h2>5. Experimental setup</h2>
+<p>We train on the first 11 labelled weeks (2025-07-17 to 2026-03-26) and test on the last
+4 (2026-04-02, 2026-06-04, 2026-08-13, 2026-08-20). After labelling, training has 4,560 rows with 135 abnormal moves and
+the test set has 1,824 rows with 54. That is a 71%/29% split by rows,
+and the base rate is 3.0% in both parts. A row in week <i>t</i> takes its label from week <i>t</i>+1, so any training row
+whose <i>t</i>+1 falls in an evaluation week is removed. Here that purges the last training week, and the final models learn from
+10 weeks.</p>
+<p>We did not use a random stratified split. The same 17 × 28 city-item series appear every week and items in the
+same week share shocks, so a random split would let the model learn from later weeks to predict earlier ones, which no price monitor
+could do. Stratification exists to keep the rare class present in every part. We checked it directly. Every validation week holds
+between 16 and 28 abnormal moves and the test set 54. Balanced class weights then keep
+the rare class from being ignored during training.</p>
+<p>Cross-validation uses only labels that end before the test period, which leaves 10 development weeks. Within them,
+fold 1 trains on the first five labelled weeks and validates on the sixth, and each later fold adds one week, giving
+5 folds. Label percentiles, scalers and models are refitted inside every fold. Each validation week has only 16 to 28
+abnormal moves, so we report the mean and standard deviation across folds.</p>
+
+
+
+
+
+
+
+<p>Settings were compared by mean validation ROC-AUC, which ranks predictions without needing a threshold. When several settings fell
+within one fold-SD of the best, we chose the simplest. The strongest regularisation (C = 0.01) did best for logistic regression. A depth-2
+tree was within one SD of the best depth-4 tree, so we kept the shallower one. KNN peaked at the largest K in the grid.</p>
+<p>Two checks support the design. Ordinary shuffled five-fold cross-validation on the training rows gives a mean AUC of
+0.71 for logistic regression, against 0.64 with forward chaining, which suggests
+random folds would have overstated performance. When we refit the final logistic model on randomly permuted training labels
+200 times, the test AUC averages 0.50, and none of the permutations reaches the real AUC.</p>
+
+<h2>6. Results</h2>
+
+<div class="tbl "><p class="cap">Table 3. Test-set metrics for every model (threshold-based metrics at 0.5; ROC-AUC with a bootstrap 95% interval) and the cross-validation ROC-AUC used for model selection.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Model</th>
+      <th>Accuracy</th>
+      <th>Precision</th>
+      <th>Recall</th>
+      <th>Specificity</th>
+      <th>F1</th>
+      <th>Test ROC-AUC [95% CI]</th>
+      <th>Test PR-AUC</th>
+      <th>CV ROC-AUC (mean ± SD)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Majority class</td>
+      <td>0.97</td>
+      <td>0.00</td>
+      <td>0.00</td>
+      <td>1.00</td>
+      <td>0.00</td>
+      <td>0.50</td>
+      <td>0.03</td>
+      <td>0.50 ± 0.00</td>
+    </tr>
+    <tr>
+      <td>Category base-rate rule</td>
+      <td>0.97</td>
+      <td>0.00</td>
+      <td>0.00</td>
+      <td>1.00</td>
+      <td>0.00</td>
+      <td>0.71 [0.66, 0.75]</td>
+      <td>0.05</td>
+      <td>0.62 ± 0.11</td>
+    </tr>
+    <tr>
+      <td>Logistic regression</td>
+      <td>0.57</td>
+      <td>0.05</td>
+      <td>0.76</td>
+      <td>0.56</td>
+      <td>0.09</td>
+      <td>0.69 [0.64, 0.75]</td>
+      <td>0.05</td>
+      <td>0.64 ± 0.10</td>
+    </tr>
+    <tr>
+      <td>Decision tree</td>
+      <td>0.87</td>
+      <td>0.03</td>
+      <td>0.13</td>
+      <td>0.89</td>
+      <td>0.05</td>
+      <td>0.61 [0.58, 0.65]</td>
+      <td>0.04</td>
+      <td>0.64 ± 0.12</td>
+    </tr>
+    <tr>
+      <td>K-nearest neighbours</td>
+      <td>0.97</td>
+      <td>0.00</td>
+      <td>0.00</td>
+      <td>1.00</td>
+      <td>0.00</td>
+      <td>0.56 [0.49, 0.64]</td>
+      <td>0.04</td>
+      <td>0.66 ± 0.13</td>
+    </tr>
+  </tbody>
+</table></div>
+<figure><img src="../m03/figures/fig17_roc_pr.png" style="width:96%"/><figcaption>Fig. 1. ROC curves (left) and precision-recall curves (right) on the test weeks; logistic regression and the category rule sit close together, and all precision-recall curves stay near the 3% base rate.</figcaption></figure>
+
+<p><b>We reject H0 for logistic regression on these four test weeks.</b> Its test ROC-AUC is 0.69 [0.64, 0.75], and
+it stays above 0.5 when each week is scored separately, ranging from 0.54 to 0.75. The
+decision tree's interval also excludes 0.5; that of k-nearest neighbours does not. The bootstrap interval treats rows as independent,
+so the per-week check is the more trustworthy evidence, and four weeks are too few to call the result general (Section 9).</p>
+<p>No model clearly beats the category rule. In cross-validation logistic regression averaged 0.64 against
+0.62 for the rule, but won only 3 of the 5 folds. On the test
+weeks the rule was slightly ahead, and the bootstrap interval for the difference between them includes zero. A logistic model given
+only the three category indicators reaches a test AUC of 0.71, slightly above the full model, so recent price
+movement adds little to knowing what kind of food it is. Even logistic regression finds an abnormal move in only about
+5% of the rows it flags.</p>
+<p>Accuracy is misleading here. The majority class is 97% accurate while catching nothing, and the category
+rule and k-nearest neighbours almost never produce a score above 0.5, so at that threshold they look the same. Balanced class weights
+push logistic regression the other way. At 0.5 it flags 813 rows to catch 41 of
+54 abnormal moves. K-nearest neighbours had the best cross-validation mean but the widest spread, and it fell to
+0.56 on test. With about one abnormal row in 34, most small neighbourhoods contain none. The category indicators
+also count as much in the distance as real price changes, and many rows are identical. Only very large neighbourhoods give a usable
+score, and those amount to a smoothed local base rate.</p>
+
+<h2>7. Error costs and diagnostics</h2>
+<p>We have in mind a PBS analyst or a district price control committee deciding where to send inspectors next week. A false negative
+is an abnormal move nobody was warned about. When the move is a jump in tomatoes, onions, flour or ghee, no inspection or public
+notice happens and households absorb it, and households in more deprived districts spend a larger share of their income on food.</p>
+<p>A false positive is an unnecessary inspection or watch-list entry. Each one costs staff time and goodwill with traders, and a
+system whose alerts are mostly wrong soon stops being trusted.</p>
+<p>Following Provost and Fawcett (2013), we give correct decisions zero cost, a false alarm a cost of 1 and a missed move a cost of
+<i>r</i>, placing each cost in one cell only to avoid counting it twice. Flagging a row whose chance of being abnormal is <i>p</i> pays when
+<i>p</i>·<i>r</i> &gt; 1 − <i>p</i>, so for an average row flagging everything beats flagging nothing only once <i>r</i> exceeds about
+33. The value of <i>r</i> is a judgment for decision-makers, so we vary it. For each <i>r</i> the threshold
+is chosen on the cross-validation predictions and then applied to the test weeks.</p>
+
+<div class="tbl "><p class="cap">Table 4. Test cost per 1,000 city-item-weeks, in units of one false alarm, for each cost ratio r (thresholds chosen in cross-validation).</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Policy</th>
+      <th>r = 5</th>
+      <th>r = 10</th>
+      <th>r = 20</th>
+      <th>r = 35</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Category base-rate rule</td>
+      <td>148</td>
+      <td>296</td>
+      <td>592</td>
+      <td>637</td>
+    </tr>
+    <tr>
+      <td>Logistic regression</td>
+      <td>148</td>
+      <td>430</td>
+      <td>592</td>
+      <td>709</td>
+    </tr>
+    <tr>
+      <td>Flag nothing</td>
+      <td>148</td>
+      <td>296</td>
+      <td>592</td>
+      <td>1036</td>
+    </tr>
+    <tr>
+      <td>Flag everything</td>
+      <td>970</td>
+      <td>970</td>
+      <td>970</td>
+      <td>970</td>
+    </tr>
+  </tbody>
+</table></div>
+
+<p>For <i>r</i> up to 10, issuing no alerts is cheapest. At <i>r</i> = 20 logistic regression and flagging nothing cost the same to the
+nearest unit, and at <i>r</i> = 35 the category rule is cheapest. In these test weeks, alerting pays only when a missed move is judged to
+be worth about 20 or more needless inspections, and even then the simple rule does at least as well. If inspectors can check only the
+50 highest-scoring city-items each week, logistic regression puts 20% of the abnormal moves in front of them,
+with 5.5% of checks finding one, against 3.0% for random checks.</p>
+
+
+<div class="tbl "><p class="cap">Table 5. Logistic regression errors at the r = 20 threshold by item category and city deprivation tercile.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Group</th>
+      <th>Abnormal moves</th>
+      <th>Missed (FN rate)</th>
+      <th>False-alarm rate</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Perishable</td>
+      <td>41</td>
+      <td>12%</td>
+      <td>84%</td>
+    </tr>
+    <tr>
+      <td>Storable staple</td>
+      <td>13</td>
+      <td>31%</td>
+      <td>46%</td>
+    </tr>
+    <tr>
+      <td>Branded or packaged</td>
+      <td>0</td>
+      <td>–</td>
+      <td>0%</td>
+    </tr>
+    <tr>
+      <td>Low deprivation</td>
+      <td>16</td>
+      <td>31%</td>
+      <td>38%</td>
+    </tr>
+    <tr>
+      <td>Mid deprivation</td>
+      <td>18</td>
+      <td>11%</td>
+      <td>45%</td>
+    </tr>
+    <tr>
+      <td>High deprivation</td>
+      <td>20</td>
+      <td>10%</td>
+      <td>69%</td>
+    </tr>
+  </tbody>
+</table></div>
+
+<p>Table 5 shows where the errors fall. Branded and packaged goods had no abnormal moves in the test weeks and are never flagged,
+while about 84% of normal perishable rows are flagged. More deprived cities receive more
+false alarms and fewer misses than less deprived ones. The error analysis also shows what the model cannot see. Every abnormal move it
+missed at this threshold came after a week with no observed price change. Quetta's broken basmati rice in the last test week is one
+such case, with a flat price followed by a fall beyond the item's usual range. The most confident false alarms are perishables in Sukkur, Bannu
+and Larkana that had just changed price on a single effective quote and then stayed put, such as onions in Larkana. A single shop's
+quote can move without the market moving, which ties model errors to the data-quality gap noted in Section 2. The two earlier test
+weeks had twice the abnormal rate of the August weeks; both fell within two weeks after an Eid holiday (21 March and 27 May 2026;
+APP, 2026), which is a possible but untested explanation.</p>
+
+<h2>8. Drivers and policy implications</h2>
+
+<figure><img src="../m03/figures/m03r_importance.png" style="width:92%"/><figcaption>Fig. 2. Standardised logistic regression coefficients (left) and decision-tree importance (right); item type and recent price movement lead in both models.</figcaption></figure>
+
+<p>Both models put item type first. In the logistic model, a one-SD step towards a branded or packaged item multiplies the odds of an
+abnormal move next week by 0.60, while a price change this week multiplies them by
+1.47 and being perishable by 1.33. The size of this week's change gets a small
+coefficient because it is correlated with whether the price changed at all, and the two share the credit. The tree uses the same
+two ideas, splitting first on branded or packaged items and then on this week's change. Its four leaves read as rules (Table 6).</p>
+
+<div class="tbl "><p class="cap">Table 6. The decision tree's leaves as rules, with each leaf's actual abnormal rate in the training weeks.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Leaf (if ...)</th>
+      <th>Training rows</th>
+      <th>Abnormal rate</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>not branded or packaged; this week's change above 1%</td>
+      <td>798</td>
+      <td>6.9%</td>
+    </tr>
+    <tr>
+      <td>not branded or packaged; this week's change at most 1%</td>
+      <td>2,742</td>
+      <td>2.7%</td>
+    </tr>
+    <tr>
+      <td>branded or packaged; priced below the national reference</td>
+      <td>287</td>
+      <td>1.7%</td>
+    </tr>
+    <tr>
+      <td>branded or packaged; priced at or above the national reference</td>
+      <td>733</td>
+      <td>0.0%</td>
+    </tr>
+  </tbody>
+</table></div>
+
+<p>The root split shows how the tree chose. Without weights, separating branded items reduces Gini impurity only from
+0.058 to 0.057, because abnormal rows are so rare. With balanced weights
+the root has a Gini of 0.5, and the same split lowers it to 0.46, the
+largest reduction available.</p>
+<ol>
+<li>Weekly monitoring should concentrate on perishables, especially those whose price moved this week. Branded and packaged goods
+almost never move abnormally.</li>
+<li>A model score is useful for deciding where an inspector looks first. With precision near 5%, it should
+never trigger stock releases or penalties on its own.</li>
+<li>Any system PBS or a province builds should first be compared with the simple rule of watching perishables, which matched the
+models here.</li>
+<li>Publishing the weekly annexure every week would itself improve early warning, since 40% of labelled rows have no
+observed previous week and the moves we miss are those without visible recent history.</li>
+</ol>
+
+
+<h2>9. Advanced models and hyperparameter tuning</h2>
+<p>Milestone 03 left us with baselines that were only a little better than chance. Here we train three more flexible models, a random
+forest, gradient boosting and a small regularised neural network, on exactly the same training weeks, test weeks and forward-chaining
+folds, so that the comparison is fair and no test week is used for tuning. The brief asks for stratified K-fold validation. Shuffled
+folds would train on later weeks to predict earlier ones, because the same city-item series recurs every week (in Section 5 this made the AUC
+look better, 0.71 instead of 0.64). We therefore keep time-ordered folds and check the purpose of stratification directly: every validation
+week contains between 16 and 28 abnormal moves. The forest and the boosting model use balanced class weights, as in Milestone 03.</p>
+<p>Every setting was scored by its mean ROC-AUC over the five folds. The folds are noisy, so any setting within one standard deviation of
+the best is treated as tied and the simplest of the tied settings is chosen (shallower trees, fewer rounds, fewer units, stronger penalty).</p>
+<div class="tbl"><p class="cap">Table 7. Search space (40 settings, each on 5 folds) and the settings chosen.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Model</th>
+      <th>Settings searched</th>
+      <th>Chosen (simplest within one SD of the best)</th>
+      <th>Best mean CV AUC</th>
+      <th>Chosen mean CV AUC</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Random forest</td>
+      <td>200 trees; max depth 3, 5, 8; min rows per leaf 10, 30, 60; features per split sqrt or half (18 settings)</td>
+      <td>depth 3, 60 rows per leaf, sqrt</td>
+      <td>0.692</td>
+      <td>0.690 ± 0.101</td>
+    </tr>
+    <tr>
+      <td>Gradient boosting</td>
+      <td>learning rate 0.05; max depth 2, 3; min rows per leaf 20, 60; L2 penalty 0, 1; 100 or 300 rounds (16 settings)</td>
+      <td>depth 2, 60 rows per leaf, no penalty, 100 rounds</td>
+      <td>0.677</td>
+      <td>0.676 ± 0.095</td>
+    </tr>
+    <tr>
+      <td>Neural network</td>
+      <td>16 or 32 hidden units; L2 penalty alpha 0.01, 0.1, 1 (6 settings)</td>
+      <td>16 units, alpha 1</td>
+      <td>0.624</td>
+      <td>0.618 ± 0.083</td>
+    </tr>
+  </tbody>
+</table></div>
+<p>The settings we chose are within 0.01 of the best mean AUC for every model. All three chosen models are small: shallow trees and a
+small network, which fits a weak signal. The spread between folds (about 0.09 to 0.10) is as large as the gaps between models.</p>
+<div class="tbl"><p class="cap">Table 8. Baselines and advanced models. CV = mean over five forward-chaining folds. Test metrics are on the four held-out weeks at the 0.5 cutoff; the last column is the test ROC-AUC gain over Milestone 03 logistic regression.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Model</th>
+      <th>CV ROC-AUC</th>
+      <th>CV PR-AUC</th>
+      <th>Accuracy</th>
+      <th>Precision</th>
+      <th>Recall</th>
+      <th>F1</th>
+      <th>Test ROC-AUC</th>
+      <th>Test PR-AUC</th>
+      <th>AUC gain vs logistic</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Majority class</td>
+      <td>0.500 ± 0.000</td>
+      <td>0.055</td>
+      <td>0.970</td>
+      <td>0.000</td>
+      <td>0.000</td>
+      <td>0.000</td>
+      <td>0.500</td>
+      <td>0.030</td>
+      <td>-0.192</td>
+    </tr>
+    <tr>
+      <td>Category base-rate rule</td>
+      <td>0.617 ± 0.107</td>
+      <td>0.079</td>
+      <td>0.970</td>
+      <td>0.000</td>
+      <td>0.000</td>
+      <td>0.000</td>
+      <td>0.708</td>
+      <td>0.051</td>
+      <td>+0.015</td>
+    </tr>
+    <tr>
+      <td>Logistic regression</td>
+      <td>0.641 ± 0.102</td>
+      <td>0.093</td>
+      <td>0.570</td>
+      <td>0.050</td>
+      <td>0.759</td>
+      <td>0.095</td>
+      <td>0.692</td>
+      <td>0.052</td>
+      <td>+0.000</td>
+    </tr>
+    <tr>
+      <td>Decision tree</td>
+      <td>0.641 ± 0.118</td>
+      <td>0.096</td>
+      <td>0.868</td>
+      <td>0.035</td>
+      <td>0.130</td>
+      <td>0.055</td>
+      <td>0.610</td>
+      <td>0.038</td>
+      <td>-0.082</td>
+    </tr>
+    <tr>
+      <td>KNN</td>
+      <td>0.657 ± 0.128</td>
+      <td>0.107</td>
+      <td>0.968</td>
+      <td>0.000</td>
+      <td>0.000</td>
+      <td>0.000</td>
+      <td>0.561</td>
+      <td>0.038</td>
+      <td>-0.132</td>
+    </tr>
+    <tr>
+      <td>Random forest</td>
+      <td>0.690 ± 0.101</td>
+      <td>0.116</td>
+      <td>0.700</td>
+      <td>0.046</td>
+      <td>0.463</td>
+      <td>0.084</td>
+      <td>0.666</td>
+      <td>0.048</td>
+      <td>-0.026</td>
+    </tr>
+    <tr>
+      <td>Gradient boosting</td>
+      <td>0.676 ± 0.095</td>
+      <td>0.125</td>
+      <td>0.599</td>
+      <td>0.048</td>
+      <td>0.667</td>
+      <td>0.090</td>
+      <td>0.657</td>
+      <td>0.048</td>
+      <td>-0.035</td>
+    </tr>
+    <tr>
+      <td>Neural network (MLP)</td>
+      <td>0.618 ± 0.083</td>
+      <td>0.102</td>
+      <td>0.970</td>
+      <td>0.000</td>
+      <td>0.000</td>
+      <td>0.000</td>
+      <td>0.679</td>
+      <td>0.048</td>
+      <td>-0.014</td>
+    </tr>
+  </tbody>
+</table></div>
+<p><b>The advanced models do not beat the baselines on the test weeks.</b> In cross-validation the forest and the boosting model are better
+(mean AUC 0.690 and 0.676 against 0.641 for logistic regression, and a higher PR-AUC of 0.116 and 0.125 against 0.093). On the four test
+weeks their ROC-AUC is 0.666 and 0.657 against 0.692, and the bootstrap interval of the difference includes zero (-0.063 to 0.012 for the
+forest, -0.081 to 0.012 for boosting). The network (0.679) is slightly below logistic regression (-0.027 to -0.001), and nothing beats the
+simple category rule (0.708). The test PR-AUC is about 0.05 for every model, against 0.03 for a random model. At the 0.5 cutoff the network
+flags almost nothing, and the forest and boosting flag many rows with a precision of about 0.05. At the cost-based cutoff (a miss worth
+20 false alarms) every model costs within about 5% of flagging nothing (592 per 1,000 rows): network 590, logistic regression 592,
+boosting 616, forest 626. We read this as the Milestone 03 result again: most of the signal is the type of food, and a more flexible model has
+little left to find in 4,560 training rows with 135 abnormal moves. The four test weeks hold only 54 abnormal moves, so every test difference
+is uncertain. We use the random forest as the final model because it has the best mean cross-validation AUC, a choice made without the test weeks.</p>
+
+<h2>10. Algorithmic bias and fairness audit</h2>
+<p><b>Sensitive attributes.</b> The data contain no information about people, only prices in 17 cities, so the sensitive attributes describe the
+place a price comes from, because the households who rely on a warning live there. We use the province (reference: Punjab, the largest
+group of cities), the size of the city (terciles; reference: large) and the district deprivation (terciles; reference: least deprived).
+Which group is called privileged is a judgment, so the tables also show every group's own rates. A flag brings attention (an inspector, a
+watch list), so being flagged is the favourable outcome and a missed abnormal move is the harm.</p>
+<p><b>Metrics.</b> The disparate impact ratio (DIR) is the share flagged in a group divided by the share flagged in the reference group; the
+80% rule asks for a value between 0.8 and 1.25. Equal opportunity compares the true positive rate (TPR, the share of real abnormal moves
+caught) across groups. Predictive equality compares the false positive rate (FPR, the share of normal rows flagged for nothing).
+Equalized odds is the larger of the two gaps. We audit the random forest at its cost-based cutoff (a miss worth 20 false alarms, chosen on
+cross-validation predictions) on the four test weeks and on the cross-validation predictions, which contain about twice as many abnormal
+moves (about 100 against 54). Intervals are bootstrap intervals over rows; rows from the same week are linked, so they are probably too narrow.</p>
+<div class="tbl"><p class="cap">Table 9. Fairness gaps by sensitive attribute. DIR range is over the non-reference groups.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Data</th>
+      <th>Attribute</th>
+      <th>DIR (min to max)</th>
+      <th>TPR gap [95% CI]</th>
+      <th>FPR gap [95% CI]</th>
+      <th>Equalized odds gap</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>test</td>
+      <td>province</td>
+      <td>0.14 to 1.24</td>
+      <td>0.786 [0.25, 1.00]</td>
+      <td>0.488 [0.44, 0.57]</td>
+      <td>0.786</td>
+    </tr>
+    <tr>
+      <td>test</td>
+      <td>city size</td>
+      <td>1.54 to 1.58</td>
+      <td>0.083 [0.04, 0.43]</td>
+      <td>0.204 [0.16, 0.26]</td>
+      <td>0.204</td>
+    </tr>
+    <tr>
+      <td>test</td>
+      <td>deprivation</td>
+      <td>1.80 to 2.20</td>
+      <td>0.475 [0.24, 0.80]</td>
+      <td>0.336 [0.28, 0.39]</td>
+      <td>0.475</td>
+    </tr>
+    <tr>
+      <td>pooled cv</td>
+      <td>province</td>
+      <td>0.66 to 1.66</td>
+      <td>0.600 [0.29, 1.00]</td>
+      <td>0.343 [0.24, 0.45]</td>
+      <td>0.600</td>
+    </tr>
+    <tr>
+      <td>pooled cv</td>
+      <td>city size</td>
+      <td>1.33 to 1.71</td>
+      <td>0.089 [0.03, 0.33]</td>
+      <td>0.217 [0.16, 0.27]</td>
+      <td>0.217</td>
+    </tr>
+    <tr>
+      <td>pooled cv</td>
+      <td>deprivation</td>
+      <td>1.23 to 1.69</td>
+      <td>0.499 [0.32, 0.70]</td>
+      <td>0.199 [0.15, 0.25]</td>
+      <td>0.499</td>
+    </tr>
+  </tbody>
+</table></div>
+<div class="tbl"><p class="cap">Table 10. Deprivation terciles on the four test weeks (reference: low). TPR = true positive rate, FPR = false positive rate, DIR = disparate impact ratio.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Deprivation</th>
+      <th>Rows</th>
+      <th>Abnormal moves</th>
+      <th>Flagged</th>
+      <th>TPR</th>
+      <th>FPR</th>
+      <th>DIR</th>
+      <th>80% rule</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>low</td>
+      <td>644</td>
+      <td>16</td>
+      <td>28%</td>
+      <td>0.38</td>
+      <td>0.28</td>
+      <td>1.00</td>
+      <td>pass</td>
+    </tr>
+    <tr>
+      <td>mid</td>
+      <td>532</td>
+      <td>18</td>
+      <td>51%</td>
+      <td>0.83</td>
+      <td>0.50</td>
+      <td>1.80</td>
+      <td>FAIL</td>
+    </tr>
+    <tr>
+      <td>high</td>
+      <td>648</td>
+      <td>20</td>
+      <td>62%</td>
+      <td>0.85</td>
+      <td>0.62</td>
+      <td>2.20</td>
+      <td>FAIL</td>
+    </tr>
+  </tbody>
+</table></div>
+<p><b>Deprivation shows the clearest pattern.</b> On the test weeks 62% of rows in the most deprived cities are flagged against 28% in the least
+deprived (DIR 2.2). By the 80% rule this fails, but in the direction of more alerts for the deprived cities. The group treated worse is the
+least deprived: only 38% of its real abnormal moves are caught, against 85% in the most deprived (equal opportunity gap 0.475, interval 0.24 to
+0.80), while the most deprived cities receive 62% false alarms against 28% (gap 0.34). The cross-validation predictions show the same pattern.
+<b>City size:</b> small and medium cities are flagged about 1.5 times as often as large ones (DIR 1.54 and 1.58) with a similar share of events
+caught (gap 0.08), so the difference is mostly extra false alarms (gap 0.20). <b>Province:</b> Islamabad is flagged far less (DIR 0.14 on the
+test weeks, 0.66 in cross-validation) and none of its 2 abnormal test moves was caught, but Islamabad is one city and the test weeks hold only
+2 abnormal moves there and 5 in Balochistan, so the province gaps (TPR gap 0.79, interval 0.25 to 1.00) are too uncertain to support a
+conclusion. We did not trace the cause of the differences. Deprivation itself is not among the ten most important features (Section 12), so
+they may reflect how prices are reported in each city, which was already uneven in Milestone 02.</p>
+
+<h2>11. Bias mitigation and asymmetric threshold tuning</h2>
+<p>The audit shows that one cutoff for everyone catches far fewer real abnormal moves in the least deprived cities. We mitigate this by
+post-processing: a separate cutoff for each deprivation group, chosen on cross-validation predictions only. Costs are asymmetric: a false
+alarm costs 1 and a miss costs 20 times a group weight (1, 1.5 and 2 for low, mid and high deprivation, the weights used in Milestone 03), so a
+miss in a deprived city counts more. We try 30 cutoffs per group (27,000 combinations) and compute for each the cost and the TPR gap between the
+groups. The Pareto frontier keeps the combinations whose cost cannot be lowered without widening the gap (Figure 3, left). Four policies are
+compared on the test weeks in Table 11: (1) one cutoff from Milestone 03, (2) one cutoff chosen with the group-weighted cost, (3) a cutoff
+per group with the lowest cost, and (4) a cutoff per group with the lowest cost subject to a TPR gap of at most 0.10.</p>
+<figure><img src="figures/fig_pareto.png" style="width:100%"/><figcaption>Fig. 3. Left: cost per 1,000 rows against the TPR gap between deprivation groups; grey = all 27,000 cutoff combinations on cross-validation predictions, blue = Pareto frontier, orange = the four policies on the test weeks. Right: balanced accuracy along the frontier and for the policies.</figcaption></figure>
+<div class="tbl"><p class="cap">Table 11. The four policies on the test weeks. Cost = false alarms + 20 x group weight x misses, per 1,000 rows. DIR high vs low = flag rate of the most deprived divided by the least deprived.</p><table class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th>Policy</th>
+      <th>Cutoffs (low, mid, high)</th>
+      <th>TPR low / mid / high</th>
+      <th>TPR gap</th>
+      <th>FPR gap</th>
+      <th>DIR high vs low</th>
+      <th>Cost per 1,000</th>
+      <th>Balanced acc.</th>
+      <th>Flagged</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>one cutoff, M3 reference (r = 20)</td>
+      <td>0.45, 0.45, 0.45</td>
+      <td>0.38 / 0.83 / 0.85</td>
+      <td>0.475</td>
+      <td>0.336</td>
+      <td>2.20</td>
+      <td>675</td>
+      <td>0.620</td>
+      <td>47%</td>
+    </tr>
+    <tr>
+      <td>one cutoff, group weighted cost</td>
+      <td>0.39, 0.39, 0.39</td>
+      <td>0.94 / 0.89 / 1.00</td>
+      <td>0.111</td>
+      <td>0.287</td>
+      <td>1.59</td>
+      <td>666</td>
+      <td>0.652</td>
+      <td>65%</td>
+    </tr>
+    <tr>
+      <td>cutoff per group, lowest cost</td>
+      <td>0.37, 0.43, 0.42</td>
+      <td>0.94 / 0.83 / 1.00</td>
+      <td>0.167</td>
+      <td>0.166</td>
+      <td>1.30</td>
+      <td>663</td>
+      <td>0.653</td>
+      <td>63%</td>
+    </tr>
+    <tr>
+      <td>cutoff per group, tpr gap at most 0.10</td>
+      <td>0.37, 0.43, 0.45</td>
+      <td>0.94 / 0.83 / 0.85</td>
+      <td>0.104</td>
+      <td>0.064</td>
+      <td>1.11</td>
+      <td>694</td>
+      <td>0.643</td>
+      <td>59%</td>
+    </tr>
+  </tbody>
+</table></div>
+<p>The frontier shows what fairness costs. Going from a TPR gap of 0.18 to 0.09 raises the cross-validation cost from 702 to 740 per 1,000 rows
+(about 5%), but pushing the gap to almost zero (0.006) raises it to 1,077 (about 53%): the first steps toward a fairer policy are cheap, exact
+parity is not. On the test weeks policy 4 shrinks the TPR gap from 0.475 to 0.104 and the FPR gap from 0.34 to 0.06, and brings the flag rate of
+the most deprived cities from 2.2 times to 1.1 times that of the least deprived, inside the 80% rule. The cost rises from 675 to 693 per
+1,000 rows (about 3%) and balanced accuracy does not fall (0.643 against 0.620), because the least deprived group stops being under-served.
+The price is more alerts: policy 4 flags 59% of rows against 47%. All four policies flag 47% to 65% of rows, because when a miss is worth 20
+false alarms alerting barely pays (Section 7). Policies 2 and 3 also narrow the gap on the test weeks (0.11 and 0.17) although they were not
+built to, so we do not rely on that. The cutoffs come from the cross-validation weeks and the test figures rest on 54 abnormal moves, so the
+exact values are uncertain. The threshold curves (Figure 4) show the reason: at the same cutoff the least deprived cities have a much lower
+TPR and a lower FPR, so their scores are simply lower.</p>
+<figure><img src="figures/fig_threshold_curves.png" style="width:100%"/><figcaption>Fig. 4. True positive rate (left) and false positive rate (right) of each deprivation group at different cutoffs, on cross-validation predictions. The dashed line is the Milestone 03 reference cutoff.</figcaption></figure>
+
+<h2>12. Feature importance and insights</h2>
+<p>Permutation importance on the test weeks (the drop in AUC when a feature is shuffled, 20 repeats) shows two features carrying almost everything:
+whether the item is branded or packaged (0.073) and whether it is perishable (0.040). Price spread across a city's outlets is a distant third
+(0.005) and every other feature is about zero, including deprivation, city size and the province flags. This repeats the Milestone 03 message:
+the model mostly knows what kind of food it is looking at. It also means the group differences in Section 10 do not come from the model using
+deprivation, city size or province directly; we did not find their cause. The importance rests on 54 abnormal moves, but the top two features
+are far above their intervals.</p>
+<figure><img src="figures/fig_importance.png" style="width:62%"/><figcaption>Fig. 5. Permutation importance of the final random forest on the test weeks (drop in ROC-AUC, mean and standard deviation over 20 shuffles).</figcaption></figure>
+
+<h2>13. FATEN alignment</h2>
+<ol>
+<li><b>Fairness.</b> The least deprived cities are under-alerted (38% of events caught against 85%), and small and deprived cities carry more
+false alarms. Per-group cutoffs cut the TPR gap from 0.475 to 0.104 for about 3% more cost. We audited places, not individuals, and three provinces are too small to test.</li>
+<li><b>Autonomy.</b> The model only ranks where to look first. People keep the decision, can see why an item was flagged (mostly its food type),
+can override it, and set the cost ratio and cutoffs. No household or trader is scored, and no alert triggers a penalty or a stock release alone.</li>
+<li><b>Trust.</b> We state the limits: precision near 5%, a test PR-AUC of 0.05, and no advanced model beating the simple category rule, which should run
+alongside any model. Data quality differs by city (single-quote records: 20% in Karachi, 91% in Sukkur) and should be shown to users.</li>
+<li><b>Equity.</b> Deprivation weights (1, 1.5, 2) make a miss in a poorer district count more; they are a policy choice to set and publish. The 17
+urban cities leave rural markets with no warning at all, a form of digital marginalisation.</li>
+<li><b>Non-maleficence.</b> False alarms cost inspector time and trader goodwill, and misses leave households to absorb shocks. The model must never be
+the sole basis for enforcement, and a rollback rule is needed (Section 14).</li>
+</ol>
+
+<h2>14. Living lab, stakeholder impact and governance safeguards</h2>
+<p><b>Pilot.</b> We would run the alerts as a weekly shortlist next to normal monitoring in a few cities for several months, with PBS analysts and a
+district price control committee. The stakeholders are households (who absorb shocks), traders (who bear false alarms), inspectors and price
+magistrates, PBS and provincial governments. The Week 14 holdout is the first real out-of-time test.</p>
+<p><b>Failure modes.</b> (1) Missing history: every missed move at the Milestone 03 reference cutoff followed a flat or unobserved price, and 40% of
+labelled rows have no observed previous week. (2) Single quotes: the most confident false alarms were perishables in Sukkur, Bannu and Larkana priced
+from one quote. (3) Calendar shifts: the two earlier test weeks had twice the abnormal rate of the August weeks, near Eid (untested), and 15 weeks do not
+cover a year. (4) Unequal service: the least deprived cities are under-alerted and small cities get more false alarms, and places with sparse reporting
+get worse predictions. (5) Feedback loops: inspections can change the prices the model later learns from.</p>
+<p><b>Safeguards.</b> (1) A human reviews every alert, with no automatic penalties. (2) The committee sets and publishes the cost ratio and group weights
+and revisits the cutoffs each quarter. (3) Every retraining gets a fairness check (TPR, FPR and flag rate by deprivation, city size and province, with
+intervals) and is not deployed if the TPR gap exceeds 0.10. (4) A data-quality gate: no alert from a single quote or a missing previous week without a
+visible warning. (5) A rollback rule: stop if precision stays near the base rate for a month or complaints pass an agreed limit. (6) A channel for traders
+and local officials to challenge a flag. (7) Consistent weekly publication of the PBS annexure.</p>
+
+<h2>15. Limitations</h2>
+<p>The test set covers four weeks and 54 abnormal moves, and rows within a week share shocks, so every test figure has wide uncertainty and the
+bootstrap intervals understate it. The advanced models were tuned with a small search (40 settings) on noisy folds, and the fairness audit
+has too few events in the small groups (Islamabad, Balochistan) to conclude anything. Sensitive attributes are properties of cities, so the audit
+cannot speak about individual households. All results describe associations, not causes. Deprivation data come from 2019-20 district totals that
+include rural areas, population and deprivation are constant within each city, and Islamabad and Rawalpindi are scored separately although they
+form one market. The 90th-percentile label is a convention, the archive gaps limit how many weeks can be labelled, and the 17 urban SPI cities do
+not represent rural markets. The signal is modest throughout. Finally, the frozen model still has to be scored on the unopened post-cutoff weeks
+(Week 14), then retrained on the earlier part of the new data and tested on the later part.</p>
+
+<h2>References</h2>
+<p class="refs">Associated Press of Pakistan (2026, 19 March). Eid-ul-Fitr on Saturday as Shawwal moon not sighted. app.com.pk.<br/>
+Pakistan Bureau of Statistics. Weekly Sensitive Price Indicator, annexure workbooks, weeks ended 2025-05-15 to 2026-09-24. pbs.gov.pk.<br/>
+Pakistan Bureau of Statistics. Pakistan Social and Living Standards Measurement Survey 2019-20, District Level: Tables 2.14(a), 2.15, 7.1, 9.1.<br/>
+Pakistan Bureau of Statistics. 7th Population and Housing Census 2023: Table 1, district results.<br/>
+Pakistan Bureau of Statistics. CPI (Urban) group-wise indices, base 2015-16; Monthly Review on Price Indices, August and September 2026.<br/>
+Pedregosa, F. et al. (2011). Scikit-learn: Machine learning in Python. <i>Journal of Machine Learning Research</i>, 12, 2825-2830.<br/>
+Provost, F. and Fawcett, T. (2013). <i>Data Science for Business</i>. O'Reilly, Chapters 7 and 8.<br/>Breiman, L. (2001). Random forests. <i>Machine Learning</i>, 45(1), 5-32.<br/>Friedman, J. H. (2001). Greedy function approximation: a gradient boosting machine. <i>Annals of Statistics</i>, 29(5), 1189-1232.<br/>Hardt, M., Price, E. and Srebro, N. (2016). Equality of opportunity in supervised learning. <i>Advances in Neural Information Processing Systems</i>, 29.</p>
+</body></html>
